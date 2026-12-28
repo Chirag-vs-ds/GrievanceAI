@@ -1,0 +1,80 @@
+{
+  "day": 1,
+  "date": "2026-12-28",
+  "base_commit": "d014ce0ec25ca0c779e99e672aae8c4bf95851dc",
+  "preexisting_changes": ["backend/ADMIN_AUTH.md", "backend/reset_admin.py"],
+  "backend_tests": {
+    "command": ".\\venv\\Scripts\\python.exe -m unittest backend.test_admin_auth -v",
+    "database": "In-memory SQLite with dependency overrides",
+    "exit_code": 0,
+    "run": 10,
+    "passed": 10,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "duration_seconds": 4.198,
+    "notes": [
+      "Starlette TestClient warned about deprecated httpx usage.",
+      "The simulated audit failure test emitted expected log messages and passed."
+    ]
+  },
+  "frontend": {
+    "working_directory": "frontend",
+    "lint": {
+      "command": "npm.cmd run lint",
+      "exit_code": 0,
+      "errors": 0,
+      "warnings": 2,
+      "details": [
+        "src/app/page.tsx:14:3 unused Phone import",
+        "src/app/page.tsx:15:3 unused Mail import"
+      ]
+    },
+    "production_build": {
+      "command": "npm.cmd run build",
+      "exit_code": 0,
+      "next_version": "16.4.6",
+      "typescript": "passed",
+      "static_generation": "8/8",
+      "routes": ["/", "/_not-found", "/admin", "/admin/login", "/submit", "/track"]
+    }
+  },
+  "active_model": {
+    "name": "Model B - Improved",
+    "loader": "backend/app/services/ml_service.py",
+    "path": "models/grievance_classifier.joblib",
+    "sha256": "ff87dabf59d79137aeb252f59871dca040e73c708f584c7edac981d0d6a06118",
+    "historical_development_validation": {
+      "source": "Local dataset/improved_validation_results.csv and project instructions",
+      "synthetic_examples": 120,
+      "matching_labels": 106,
+      "accuracy_percent": 88.33,
+      "interpretation": "Recounted saved predictions. This set influenced development. Independent accuracy remains unknown."
+    }
+  },
+  "mysql": {
+    "historical_source": "Local reports/demo_readiness_2026_11_14/README.md",
+    "issue": "MySQL80 was stopped. The configured connection was refused with driver code 2003.",
+    "reported_resolution": "A start attempt reported a service access error. A later check showed Running and live database operations succeeded. The cause of recovery was not established.",
+    "day_1_verification": {
+      "service": "MySQL80",
+      "status": "Running",
+      "configured_engine_query": "SELECT 1",
+      "result": 1,
+      "scope": "Connectivity only. No application records read or changed by this probe."
+    }
+  },
+  "manual_testing": {
+    "verified": [
+      "Day 1 HTTP smoke check: GET /health on FastAPI returned 200.",
+      "Day 1 HTTP smoke check: GET /admin/login on Next.js returned 200.",
+      "Day 1 HTTP smoke check: unauthenticated GET /api/admin/me through Next.js returned 401."
+    ],
+    "user_reported": ["Admin password reset completed."],
+    "pending": [
+      "Browser sign-in with the reset credentials and rejection of pre-reset sessions.",
+      "Fresh synthetic submission, persistence and tracking through the browser in an isolated environment.",
+      "Authenticated dashboard filters, status update, audit entry, analytics refresh and logout in an isolated environment."
+    ]
+  }
+}
