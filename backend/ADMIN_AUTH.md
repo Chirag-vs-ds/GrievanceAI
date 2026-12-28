@@ -36,10 +36,35 @@ Login throttling allows ten attempts per minute per process. Run one worker for
 this prototype; production needs a shared rate limiter/reverse-proxy controls,
 HTTPS, operational monitoring and a deployment security review.
 
-To rotate credentials, generate a fresh Argon2id hash with a hidden-password
-prompt and replace the protected configuration through your secret management
-process. Rotate `ADMIN_JWT_SECRET` and restart all workers to invalidate all
-existing tokens. Do not put a password or secret in command-line arguments.
+## Reset a forgotten admin password
+
+Stop all FastAPI workers with Ctrl+C. From the project root in a trusted
+PowerShell terminal, run
+
+```powershell
+.\venv\Scripts\python.exe -m backend.reset_admin
+```
+
+Press Enter to keep the displayed username or enter a new one (3–100 ASCII
+letters, digits, underscores, dots or hyphens). Type a unique password of
+15–1024 characters twice. Both password prompts are hidden. Never pass secrets
+on the command line. The utility refuses shell or root `.env` overrides for
+the three credentials because those take precedence over `backend/.env`.
+
+The reset replaces the username, Argon2id hash and JWT signing secret together
+without editing database rows. Restrict access to the backend directory, since
+the replacement file inherits directory permissions on Windows. After success,
+restart FastAPI so previous tokens are rejected by every worker.
+
+```powershell
+.\venv\Scripts\python.exe -m uvicorn backend.app.main:app --reload
+Start-Process 'http://localhost:3000/admin/login'
+```
+
+Run the browser command in a second PowerShell window with Next.js running.
+Sign in with the retained or new username and the new password.
+
+## Verification
 
 Run isolated backend checks (no MySQL writes):
 
