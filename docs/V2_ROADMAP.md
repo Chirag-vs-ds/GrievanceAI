@@ -1,6 +1,8 @@
 # GrievanceAI 2.0 roadmap
 
-Day 1 closes with a [measured baseline](../reports/baseline_metrics.json). Days 2–10 are proposed work. This independent prototype uses fictional complaints only. Its routing suggestions have no official UIDAI standing.
+Day 1 closes with a [measured baseline](../reports/baseline_metrics.json). This independent prototype uses fictional complaints only. Its routing suggestions have no official UIDAI standing.
+
+The table below preserves the Day 1 proposal. The [original Notion planner](https://app.notion.com/p/442786bf7cb881d9b7b3d4a59db4543a) schedules [MySQL schema and Alembic](DAY_02_MYSQL.md) for Day 2 and secure tracking for Day 3.
 
 ## What runs today
 

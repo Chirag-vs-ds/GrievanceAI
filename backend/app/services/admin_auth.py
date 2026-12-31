@@ -12,20 +12,14 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerificationError, InvalidHashError
 from dotenv import dotenv_values
 from fastapi import Depends, HTTPException, Request
-from sqlalchemy import Column, String, BigInteger
 from sqlalchemy.orm import Session
 
-from ..database.connection import Base, get_db
+from ..database.connection import get_db
+from ..database.models import AdminSession
 
 COOKIE = "grievanceai_admin"
 TTL = 1800
 hasher = PasswordHasher()
-
-
-class AdminSession(Base):
-    __tablename__ = "admin_sessions"
-    id = Column(String(64), primary_key=True)
-    expires_at = Column(BigInteger, nullable=False)
 
 
 @lru_cache

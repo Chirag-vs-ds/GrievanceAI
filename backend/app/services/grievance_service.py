@@ -1,5 +1,7 @@
 
 from datetime import datetime
+
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from backend.app.database.models import Grievance
@@ -27,21 +29,30 @@ def generate_grievance_id(db: Session):
 
 
 def save_grievance(db: Session, complaint: str, prediction: dict):
+    category = prediction["predicted_category"]
+    for attempt in range(3):
+        grievance = Grievance(
+            grievance_id=generate_grievance_id(db),
+            complaint_text=complaint,
+            category=category,
+            department=prediction["suggested_department"],
+            priority=recommend_priority(complaint, category),
+            status="Pending",
+        )
+        db.add(grievance)
+        try:
+            db.commit()
+            break
+        except IntegrityError as error:
+            # A concurrent insert may win the same reference. End the old
+            # MySQL snapshot before reading the latest committed reference.
+            db.rollback()
+            duplicate_reference = (
+                error.orig.args[0] == 1062 and "grievance_id" in str(error.orig)
+            )
+            if not duplicate_reference or attempt == 2:
+                raise
 
-    grievance = Grievance(
-        grievance_id=generate_grievance_id(db),
-        complaint_text=complaint,
-        category=prediction["predicted_category"],
-        department=prediction["suggested_department"],
-        priority=recommend_priority(
-    complaint,
-    prediction["predicted_category"]
-),
-        status="Pending"
-    )
-
-    db.add(grievance)
-    db.commit()
     db.refresh(grievance)
 
     return grievance

@@ -109,7 +109,7 @@ Interactive API documentation is available at `http://127.0.0.1:8000/docs` while
 
 The prototype supports one configured administrator. Passwords are verified against an Argon2id hash. Login creates a short-lived signed JWT in a host-only HttpOnly cookie and a hashed, revocable session record in MySQL. Protected routes validate both the token and the live session. Login and authenticated mutations enforce trusted origins, and attempts are throttled per backend process. No password, raw JWT, or secret is returned to frontend JavaScript.
 
-SQLAlchemy maps the application to `grievances`, `activity_logs`, and `admin_sessions`. Setup does not create, drop, migrate, or seed the existing grievance data. See [Admin authentication setup](backend/ADMIN_AUTH.md) for the existing provisioning workflow.
+SQLAlchemy uses `grievances`, `activity_logs`, and `admin_sessions` for V1. The [Day 2 migration guide](docs/DAY_02_MYSQL.md) covers fresh MySQL setup, verified V1 adoption, the V2 tables and rollback. Starting the API does not run migrations. See [Admin authentication setup](backend/ADMIN_AUTH.md) for the existing provisioning workflow.
 
 ## Windows PowerShell setup
 
