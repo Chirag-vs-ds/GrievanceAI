@@ -2,56 +2,26 @@
 import os
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from pathlib import Path
 from threading import Barrier
 from unittest.mock import patch
-from uuid import uuid4
 
-from alembic.config import CommandLine, Config
 from alembic.util import CommandError
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import inspect
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
-from backend.app.database.connection import DATABASE_URL
+from backend.mysql_test_support import DisposableMySQL
 from backend.app.database.models import Base, Grievance
 from backend.app.services import grievance_service
 
-CONFIG = str(Path(__file__).with_name("alembic.ini"))
 COMPLAINT = "Fictional \u0936\u093f\u0915\u093e\u092f\u0924 \U0001f600"
 PREDICTION = {"predicted_category": "General Query", "suggested_department": "Demo"}
 
 
 @unittest.skipUnless(os.getenv("RUN_MYSQL_MIGRATIONS") == "1", "Opt-in disposable MySQL tests")
-class MigrationTests(unittest.TestCase):
+class MigrationTests(DisposableMySQL, unittest.TestCase):
     def setUp(self):
-        # Identifiers come exclusively from uuid4, never from user input.
-        self.name = "grievanceai_test_" + uuid4().hex
-        server = create_engine(DATABASE_URL.set(database="information_schema"))
-        self.addCleanup(server.dispose)
-        with server.connect() as conn:
-            conn.exec_driver_sql(
-                f"CREATE DATABASE {self.name} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
-            )
-        # Register cleanup only after CREATE succeeds (never reuse a database).
-        self.addCleanup(self.drop_created_database, server, self.name)
-        self.engine = create_engine(DATABASE_URL.set(database=self.name))
-        self.addCleanup(self.engine.dispose)
-
-    def drop_created_database(self, server, name):
-        self.assertTrue(name.startswith("grievanceai_test_"))
-        self.assertNotEqual(name.lower(), DATABASE_URL.database.lower())
-        with server.connect() as conn:
-            conn.exec_driver_sql(f"DROP DATABASE {name}")
-
-    def migrate(self, *args):
-        cli = CommandLine()
-        opts = cli.parser.parse_args(["--raiseerr", "-x", "database=" + self.name, *args])
-        cli.run_cmd(Config(CONFIG, cmd_opts=opts), opts)
-
-    def revision(self):
-        with self.engine.connect() as conn:
-            return conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
+        self.create_database()
 
     def test_fresh_install_and_rollback(self):
         self.migrate("upgrade", "head")
@@ -70,14 +40,16 @@ class MigrationTests(unittest.TestCase):
 
     def test_legacy_stamp_preserves_rows(self):
         self.migrate("upgrade", "0001")
-        # Exercise today's submission path on an unversioned V1 schema.
+        # Model a legacy row before the tracking hash column exists.
         with self.engine.begin() as conn:
             conn.exec_driver_sql("DROP TABLE alembic_version")
             conn.exec_driver_sql("INSERT INTO activity_logs (admin_username, action_type) "
                                  "VALUES ('fictional', 'TEST')")
             conn.exec_driver_sql("INSERT INTO admin_sessions VALUES ('fictional', 0)")
         with Session(self.engine) as session:
-            grievance_service.save_grievance(session, COMPLAINT, PREDICTION)
+            session.add(Grievance(grievance_id="legacy", complaint_text=COMPLAINT,
+                                  category="General Query", department="Demo"))
+            session.commit()
 
         def snapshot():
             with self.engine.connect() as conn:
@@ -112,12 +84,12 @@ class MigrationTests(unittest.TestCase):
     def test_public_id_collision(self):
         self.migrate("upgrade", "head")
         with Session(self.engine) as session:
-            first = grievance_service.save_grievance(session, COMPLAINT, PREDICTION)
+            first, _ = grievance_service.save_grievance(session, COMPLAINT, PREDICTION)
             original = first.grievance_id
             following = grievance_service.generate_grievance_id(session)
             with patch.object(grievance_service, "generate_grievance_id",
                               side_effect=[original, following]) as generate:
-                second = grievance_service.save_grievance(session, COMPLAINT, PREDICTION)
+                second, _ = grievance_service.save_grievance(session, COMPLAINT, PREDICTION)
                 self.assertEqual(generate.call_count, 2)
                 self.assertEqual(second.grievance_id, following)
             with patch.object(grievance_service, "generate_grievance_id",
@@ -141,9 +113,10 @@ class MigrationTests(unittest.TestCase):
 
         def submit(index):
             with Session(self.engine) as session:
-                return grievance_service.save_grievance(
+                record, _ = grievance_service.save_grievance(
                     session, f"Fictional case {index}", PREDICTION
-                ).grievance_id
+                )
+                return record.grievance_id
 
         with patch.object(grievance_service, "generate_grievance_id", generate_together):
             with ThreadPoolExecutor(max_workers=2) as workers:

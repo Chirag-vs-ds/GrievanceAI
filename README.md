@@ -6,7 +6,7 @@ The application combines a Next.js interface, a FastAPI API, a TF-IDF and Logist
 
 ## Problem and proposed solution
 
-Free-text complaints vary in wording and can be difficult to sort consistently. GrievanceAI accepts fictional complaint text, suggests a functional category and department, applies a simple priority rule, and saves the grievance in MySQL. Citizens receive an ID for tracking. An authenticated administrator can review and filter cases, update status, inspect analytics, and review activity logs.
+Free-text complaints vary in wording and can be difficult to sort consistently. GrievanceAI accepts fictional complaint text, suggests a functional category and department, applies a simple priority rule, and saves the grievance in MySQL. Citizens receive an ID and a private tracking secret. Staff access depends on role and department. See the [Day 3 security report](docs/DAY_03_SECURITY.md).
 
 ## Key features
 
@@ -94,26 +94,27 @@ Department mappings are illustrative and are not official routing guidance.
 | GET | `/` | Public | API status message |
 | GET | `/health` | Public | Health response |
 | POST | `/api/grievances/predict` | Public | Classify and save a grievance |
-| GET | `/api/grievances/{grievance_id}` | Public | Track a grievance |
-| GET | `/api/grievances/` | Admin | List and filter grievances |
-| PATCH | `/api/grievances/{grievance_id}/status` | Admin | Change status and record the action |
+| POST | `/api/grievances/track` | ID and tracking secret | Check status and dates |
+| GET | `/api/grievances/{grievance_id}` | Super Admin or scoped Officer | Read one grievance |
+| GET | `/api/grievances/` | Super Admin or scoped Officer | List and filter grievances |
+| PATCH | `/api/grievances/{grievance_id}/status` | Super Admin or scoped Officer | Change status and record the action |
 | POST | `/api/admin/login` | Trusted origin | Establish an admin session |
-| GET | `/api/admin/me` | Admin | Inspect the current session |
-| POST | `/api/admin/logout` | Admin | Revoke the session and clear the cookie |
-| GET | `/api/admin/analytics/summary` | Admin | Retrieve dashboard counts |
-| GET | `/api/admin/activity-logs` | Admin | Paginate and filter audit records |
+| GET | `/api/admin/me` | Staff | Inspect the current session |
+| POST | `/api/admin/logout` | Staff | Revoke the session and clear the cookie |
+| GET | `/api/admin/analytics/summary` | Staff | Retrieve scoped dashboard counts |
+| GET | `/api/admin/activity-logs` | Super Admin | Paginate and filter audit records |
 
 Interactive API documentation is available at `http://127.0.0.1:8000/docs` while FastAPI is running.
 
 ## Authentication and persistence
 
-The prototype supports one configured administrator. Passwords are verified against an Argon2id hash. Login creates a short-lived signed JWT in a host-only HttpOnly cookie and a hashed, revocable session record in MySQL. Protected routes validate both the token and the live session. Login and authenticated mutations enforce trusted origins, and attempts are throttled per backend process. No password, raw JWT, or secret is returned to frontend JavaScript.
+Super Admins manage all departments, Department Officers manage their own, and Analysts see only aggregate analytics. Passwords are verified against an Argon2id hash. Login creates a short-lived signed JWT in a host-only HttpOnly cookie and a hashed, revocable session record in MySQL. Protected routes validate both the token and the live session. Login and authenticated mutations enforce trusted origins, and attempts are throttled per backend process. Staff JWTs stay in HttpOnly cookies. The citizen tracking secret is returned once at submission.
 
 SQLAlchemy uses `grievances`, `activity_logs`, and `admin_sessions` for V1. The [Day 2 migration guide](docs/DAY_02_MYSQL.md) covers fresh MySQL setup, verified V1 adoption, the V2 tables and rollback. Starting the API does not run migrations. See [Admin authentication setup](backend/ADMIN_AUTH.md) for the existing provisioning workflow.
 
 ## Windows PowerShell setup
 
-Prerequisites: Python 3.10, Node.js with npm, and MySQL 8.0 with the existing GrievanceAI schema.
+Prerequisites: Python 3.10, Node.js with npm, and MySQL 8.0.16+ with Alembic revision `0002`.
 
 ```powershell
 # Run these commands from the cloned repository root.
@@ -141,17 +142,15 @@ DB_USER
 DB_PASSWORD
 ```
 
-Admin provisioning stores these names in `backend/.env`:
+Staff session settings are read from the environment or `backend/.env`:
 
 ```text
-ADMIN_USERNAME
-ADMIN_PASSWORD_HASH
 ADMIN_JWT_SECRET
 ADMIN_COOKIE_SECURE
 ADMIN_ALLOWED_ORIGINS
 ```
 
-Never commit either `.env` file. Only when admin authentication has not already been provisioned, run the documented hidden-prompt setup:
+Never commit either `.env` file. On an approved migrated target, use the [staff account instructions](backend/ADMIN_AUTH.md) to provision each staff account. V1 environment credentials no longer grant access.
 
 ```powershell
 .\venv\Scripts\python.exe -m backend.provision_admin
@@ -188,7 +187,7 @@ Run the isolated backend workflow and authentication tests from the project root
 .\venv\Scripts\python.exe -B -m unittest backend.test_admin_auth -v
 ```
 
-They use an in-memory SQLite database and generated test credentials rather than the MySQL grievance tables.
+The quick suite defaults to SQLite. See the [Day 3 test commands](docs/DAY_03_SECURITY.md) for the full disposable MySQL suite.
 
 Run frontend checks from `frontend/`:
 
@@ -203,7 +202,7 @@ Scripts under `src/` include model-development and evaluation utilities that can
 
 1. Submit a wholly fictional complaint from `/submit`.
 2. Review the suggested category, department, priority, and review guidance.
-3. Copy the grievance ID and retrieve it from `/track`.
+3. Save the grievance ID and private tracking secret, then check status at `/track`.
 4. Sign in at `/admin/login` with the locally provisioned administrator.
 5. Review analytics and grievances, then change the fictional grievance status.
 6. Confirm the transition appears in Activity Logs and analytics update.
@@ -224,8 +223,8 @@ Suggested filenames are `01-homepage.png` through `09-analytics.png` under `docs
 - Model scores are uncalibrated and predictions require human judgment.
 - Development validation influenced model development and is not an independent estimate of real-world performance.
 - Department mapping and priority rules are illustrative.
-- Authentication is designed for one local administrator; its in-process limiter is not a distributed control.
-- Public tracking uses possession of the grievance ID rather than citizen accounts.
+- Rate limits apply to one process. Run a single worker until a shared limiter is available.
+- Public tracking requires the ID and secret. Older cases and lost secrets require manual review.
 - Deployment would require HTTPS, shared rate limiting, secret management, monitoring, backups, accessibility/security review, and broader independent evaluation.
 
 See [Project Limitations](docs/PROJECT_LIMITATIONS.md) for context.
@@ -238,7 +237,7 @@ Use only fictional complaints and identities. Do not enter real Aadhaar numbers,
 
 - Conduct a governed, independently authored and reviewed evaluation
 - Calibrate confidence estimates and validate the manual-review policy
-- Add a stronger citizen tracking-access design
+- Design a verified recovery process for lost tracking secrets
 - Replace the per-process login limiter with shared infrastructure
 - Add HTTPS, observability, backups, migrations, and deployment automation
 - Expand browser and MySQL integration coverage

@@ -3,16 +3,13 @@
 import Link from "next/link";
 import { type FormEvent, useRef, useState } from "react";
 import {
-  AlertCircle, ArrowLeft, Building2, CalendarDays, CheckCircle2,
-  Clock3, FileText, Flag, LoaderCircle, RotateCcw, Search, ShieldCheck,
+  AlertCircle, ArrowLeft, CalendarDays, CheckCircle2,
+  Clock3, LoaderCircle, RotateCcw, Search, ShieldCheck,
 } from "lucide-react";
 
 type Grievance = {
   grievance_id: string;
-  complaint: string;
-  category: string;
-  department: string;
-  priority: string | null;
+  updated_at: string | null;
   status: string | null;
   created_at: string | null;
 };
@@ -20,9 +17,7 @@ type Grievance = {
 function isGrievance(value: unknown): value is Grievance {
   if (typeof value !== "object" || value === null) return false;
   const data = value as Record<string, unknown>;
-  return ["grievance_id", "complaint", "category", "department"].every(
-    (key) => typeof data[key] === "string" && data[key] !== "",
-  ) && ["priority", "status", "created_at"].every(
+  return typeof data.grievance_id === "string" && ["status", "created_at", "updated_at"].every(
     (key) => data[key] === null || typeof data[key] === "string",
   );
 }
@@ -45,6 +40,7 @@ const stages = [
 
 export default function TrackGrievancePage() {
   const [grievanceId, setGrievanceId] = useState("");
+  const [secret, setSecret] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
   const [inputError, setInputError] = useState(false);
@@ -68,29 +64,31 @@ export default function TrackGrievancePage() {
       return;
     }
 
+    if (!secret.trim()) {
+      setError("Enter the private tracking secret from your receipt.");
+      return;
+    }
     requestPending.current = true;
     setIsLoading(true);
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 15000);
 
     try {
-      const response = await fetch(
-        `/api/grievances/${encodeURIComponent(id)}`,
-        { method: "GET", cache: "no-store", signal: controller.signal },
-      );
+      const response = await fetch("/api/grievances/track", {
+        method: "POST", cache: "no-store", credentials: "omit", signal: controller.signal,
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ grievance_id: id, tracking_secret: secret.trim() }),
+      });
       const data: unknown = await response.json().catch(() => null);
-
-      if (response.status === 404) {
-        throw new Error("No grievance was found with this ID. Check your submission receipt and try again.");
+      if (response.status === 429) throw new Error("Too many requests. Wait one minute and try again.");
+      if (response.status === 404 || response.status === 422) {
+        throw new Error("We could not verify these details. Check both fields on your receipt.");
       }
-      if (!response.ok) {
-        const detail = typeof data === "object" && data !== null && "detail" in data && typeof data.detail === "string"
-          ? data.detail : "We could not retrieve your grievance. Please try again shortly.";
-        throw new Error(`Search failed (HTTP ${response.status}). ${detail}`);
-      }
+      if (!response.ok) throw new Error("Tracking is temporarily unavailable. Please try again.");
       if (!isGrievance(data) || data.grievance_id.toUpperCase() !== id) {
         throw new Error("The service returned an unexpected response. Please try again shortly.");
       }
+      setSecret("");
       setResult(data);
     } catch (searchError) {
       setError(
@@ -114,6 +112,7 @@ export default function TrackGrievancePage() {
     setError("");
     setInputError(false);
     setGrievanceId("");
+    setSecret("");
     inputRef.current?.focus();
   }
 
@@ -141,7 +140,7 @@ export default function TrackGrievancePage() {
         <div className="mx-auto max-w-5xl px-5 py-10 sm:py-14">
           <p className="inline-flex items-center gap-2 rounded-full border border-orange-100 bg-orange-50 px-4 py-2 text-xs font-bold tracking-wide text-[#B85E0A]"><Search size={15} aria-hidden="true" />GRIEVANCE TRACKING</p>
           <h1 className="mt-5 text-3xl font-extrabold tracking-tight text-[#123B66] sm:text-4xl">Track Your Grievance</h1>
-          <p className="mt-3 max-w-2xl leading-7 text-slate-600">Use your grievance ID to view your complaint details and its latest recorded status.</p>
+          <p className="mt-3 max-w-2xl leading-7 text-slate-600">Enter the ID and private tracking secret from your receipt to check the latest status. Your complaint text stays private.</p>
         </div>
       </section>
 
@@ -150,18 +149,23 @@ export default function TrackGrievancePage() {
           <h2 id="search-heading" className="text-xl font-bold text-[#123B66]">Find your grievance</h2>
           <form onSubmit={handleSearch} noValidate className="mt-5" aria-busy={isLoading}>
             <label htmlFor="grievance-id" className="block text-sm font-semibold">Grievance ID <span className="text-red-600">*</span></label>
-            <div className="mt-2 flex flex-col gap-3 sm:flex-row">
+            <div className="mt-2 flex flex-col gap-3">
               <input ref={inputRef} id="grievance-id" name="grievance-id" required maxLength={30} autoComplete="off" spellCheck={false}
                 value={grievanceId} disabled={isLoading} placeholder="e.g. GRV-2026-0004"
                 aria-invalid={inputError} aria-describedby={inputError ? "id-help search-error" : "id-help"}
                 onChange={(event) => { setGrievanceId(event.target.value); setError(""); setInputError(false); setResult(null); }}
                 className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-white px-4 py-3.5 font-mono text-sm text-slate-800 outline-none placeholder:font-sans placeholder:text-slate-400 focus:border-[#123B66] focus:ring-4 focus:ring-blue-100 disabled:bg-slate-50" />
+              <label htmlFor="tracking-secret" className="mt-2 text-sm font-semibold">Tracking secret <span className="text-red-600">*</span></label>
+              <input id="tracking-secret" required type="password" autoComplete="off" maxLength={128}
+                placeholder="Paste the secret from your receipt" value={secret} disabled={isLoading}
+                onChange={(event) => { setSecret(event.target.value); setResult(null); setError(""); }}
+                className="w-full rounded-xl border border-slate-300 px-4 py-3.5 text-sm outline-none focus:border-[#123B66] focus:ring-4 focus:ring-blue-100" />
               <button type="submit" disabled={isLoading} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#123B66] px-6 py-3.5 text-sm font-semibold text-white transition hover:bg-[#0B2D50] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#123B66] disabled:cursor-wait disabled:opacity-60">
                 {isLoading ? <LoaderCircle size={18} className="animate-spin" aria-hidden="true" /> : <Search size={18} aria-hidden="true" />}
                 {isLoading ? "Searching…" : "Search Grievance"}
               </button>
             </div>
-            <p id="id-help" className="mt-3 text-xs leading-5 text-slate-500">Your grievance ID was provided when you submitted your complaint.</p>
+            <p id="id-help" className="mt-3 text-xs leading-5 text-slate-500">Older receipt or lost secret? Online tracking requires both details. Ask the prototype operator for a manual review. An ID alone cannot verify ownership.</p>
             {error && <div id="search-error" role="alert" className="mt-5 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"><AlertCircle size={20} className="shrink-0" aria-hidden="true" /><p>{error}</p></div>}
           </form>
         </section>
@@ -192,13 +196,10 @@ export default function TrackGrievancePage() {
 
                 <dl className="grid gap-4 sm:grid-cols-2">
                   {[
-                    { label: "Predicted category", value: result.category, icon: FileText },
-                    { label: "Suggested department", value: result.department, icon: Building2 },
-                    { label: "Priority", value: result.priority || "Not available", icon: Flag },
+                    { label: "Last updated", value: formatDate(result.updated_at), icon: Clock3 },
                     { label: "Submission date", value: formatDate(result.created_at), icon: CalendarDays },
                   ].map(({ label, value, icon: Icon }) => <div key={label} className="min-w-0 rounded-xl border border-slate-200 p-5"><dt className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-500"><Icon size={18} className="text-[#B85E0A]" aria-hidden="true" />{label}</dt><dd className="mt-3 break-words font-semibold leading-6 text-[#123B66]">{value}</dd></div>)}
                 </dl>
-                <div><h3 className="font-bold text-[#123B66]">Complaint description</h3><p className="mt-3 whitespace-pre-wrap break-words rounded-xl border border-slate-200 bg-slate-50 p-5 text-sm leading-7 text-slate-700">{result.complaint}</p></div>
                 <div className="border-t border-slate-100 pt-6"><button type="button" onClick={searchAgain} className="inline-flex w-full items-center justify-center gap-2 rounded-lg border border-[#123B66] px-5 py-3 text-sm font-semibold text-[#123B66] transition hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#123B66] sm:w-auto"><RotateCcw size={17} aria-hidden="true" />Search again</button></div>
               </div>
             </section>

@@ -1,73 +1,30 @@
-
-from sqlalchemy.orm import Session
 from sqlalchemy import func
+from sqlalchemy.orm import Session
 
 from ..database.models import Grievance
+from .admin_auth import Staff, department_scope
 
 
-def get_dashboard_analytics(db: Session):
+def get_dashboard_analytics(db: Session, staff: Staff):
+    def counts(column):
+        query = db.query(column, func.count(Grievance.id))
+        return department_scope(query, staff).group_by(column).all()
 
-    total = db.query(Grievance).count()
-
-    pending = db.query(Grievance).filter(
-        Grievance.status == "Pending"
-    ).count()
-
-    in_progress = db.query(Grievance).filter(
-        Grievance.status == "In Progress"
-    ).count()
-
-    resolved = db.query(Grievance).filter(
-        Grievance.status == "Resolved"
-    ).count()
-
-    # Category-wise distribution
-    category_data = (
-        db.query(
-            Grievance.category,
-            func.count(Grievance.id)
-        )
-        .group_by(Grievance.category)
-        .all()
-    )
-
-    # Department-wise distribution
-    department_data = (
-        db.query(
-            Grievance.department,
-            func.count(Grievance.id)
-        )
-        .group_by(Grievance.department)
-        .all()
-    )
-
-    # Priority-wise distribution
-    priority_data = (
-        db.query(
-            Grievance.priority,
-            func.count(Grievance.id)
-        )
-        .group_by(Grievance.priority)
-        .all()
-    )
-
+    statuses = dict(counts(Grievance.status))
     return {
-        "total_grievances": total,
+        "total_grievances": sum(statuses.values()),
         "status_summary": {
-            "pending": pending,
-            "in_progress": in_progress,
-            "resolved": resolved
+            "pending": statuses.get("Pending", 0),
+            "in_progress": statuses.get("In Progress", 0),
+            "resolved": statuses.get("Resolved", 0),
         },
         "category_distribution": [
-            {"category": name, "count": count}
-            for name, count in category_data
+            {"category": name, "count": count} for name, count in counts(Grievance.category)
         ],
         "department_distribution": [
-            {"department": name, "count": count}
-            for name, count in department_data
+            {"department": name, "count": count} for name, count in counts(Grievance.department)
         ],
         "priority_distribution": [
-            {"priority": name, "count": count}
-            for name, count in priority_data
-        ]
+            {"priority": name or "Not set", "count": count} for name, count in counts(Grievance.priority)
+        ],
     }

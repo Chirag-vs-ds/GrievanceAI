@@ -33,6 +33,7 @@ DATABASE_URL = URL.create(
 
 engine = create_engine(
     DATABASE_URL,
+    hide_parameters=True,
     pool_pre_ping=True
 )
 

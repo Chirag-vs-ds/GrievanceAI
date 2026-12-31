@@ -128,35 +128,64 @@ function statusClasses(status: string | null): string {
     return "border-amber-200 bg-amber-50 text-amber-800";
 }
 
+type Profile = {
+    username: string;
+    role: "Super Admin" | "Department Officer" | "Analyst";
+    department: string | null;
+};
+
+function isProfile(value: unknown): value is Profile {
+    if (!isRecord(value) || typeof value.username !== "string") return false;
+    if (value.role === "Department Officer") return typeof value.department === "string" && !!value.department.trim();
+    return value.role === "Super Admin" || value.role === "Analyst";
+}
+
 export default function AdminDashboardPage() {
-    const router = useRouter();
-    const [section, setSection] = useState<"overview" | "activity">("overview");
-    const [authenticated, setAuthenticated] = useState(false);
+    const [profile, setProfile] = useState<Profile | null>(null);
     const [sessionError, setSessionError] = useState("");
-    const [loggingOut, setLoggingOut] = useState(false);
     useEffect(() => {
-        const controller = new AbortController();
+        let controller: AbortController | undefined;
         async function validate() {
+            controller?.abort();
+            controller = new AbortController();
+            const { signal } = controller;
             try {
-                const response = await adminFetch("/api/admin/me", { signal: controller.signal });
-                if (!response.ok) throw new Error("Unable to validate your session. Reload to retry.");
-                setAuthenticated(true);
-            } catch (err) {
-                if (!controller.signal.aborted) setSessionError(err instanceof Error ? err.message : "Session validation failed.");
+                const response = await adminFetch("/api/admin/me", { signal });
+                const data: unknown = response.ok ? await response.json() : null;
+                if (!isProfile(data)) throw new Error("Unable to validate your session. Reload to retry.");
+                if (!signal.aborted) setProfile(data);
+            } catch {
+                if (!signal.aborted) {
+                    setProfile(null);
+                    setSessionError("Unable to validate your session. Reload to retry.");
+                }
             }
         }
         void validate();
         const timer = window.setInterval(() => void validate(), 30000);
         window.addEventListener("focus", validate);
-        return () => { controller.abort(); window.clearInterval(timer); window.removeEventListener("focus", validate); };
+        return () => { controller?.abort(); window.clearInterval(timer); window.removeEventListener("focus", validate); };
     }, []);
+
+    if (!profile) return <main className="flex min-h-screen items-center justify-center bg-[#F7F9FC] p-6 text-[#123B66]"><p role="status">{sessionError || "Checking your staff session..."}</p></main>;
+    // Drop cached lists, filters and audit data when a different account or scope takes over.
+    return <StaffDashboard key={JSON.stringify([profile.username, profile.role, profile.department])}
+        profile={profile} onLogout={() => setProfile(null)} />;
+}
+
+function StaffDashboard({ profile, onLogout }: { profile: Profile; onLogout: () => void }) {
+    const router = useRouter();
+    const [section, setSection] = useState<"overview" | "activity">("overview");
+    const [loggingOut, setLoggingOut] = useState(false);
+    const canManage = profile.role !== "Analyst";
+    const canAudit = profile.role === "Super Admin";
 
     async function logout() {
         setLoggingOut(true);
         try {
             const response = await adminFetch("/api/admin/logout", { method: "POST" });
             if (!response.ok) throw new Error("Logout failed. Please try again.");
-            setAuthenticated(false);
+            onLogout();
             router.replace("/admin/login?reason=logout");
         } catch (err) { setError(err instanceof Error ? err.message : "Logout failed."); }
         finally { setLoggingOut(false); }
@@ -171,7 +200,6 @@ export default function AdminDashboardPage() {
     const [updateMessage, setUpdateMessage] = useState("");
 
     const loadDashboard = useCallback(async (signal?: AbortSignal) => {
-        if (!authenticated) return;
         setIsLoading(true);
         setError("");
 
@@ -183,14 +211,14 @@ export default function AdminDashboardPage() {
         try {
             const [summaryResponse, listResponse] = await Promise.all([
                 adminFetch(`${API_BASE_URL}/api/admin/analytics/summary`, { signal }),
-                adminFetch(listUrl, { signal }),
+                canManage ? adminFetch(listUrl, { signal }) : null,
             ]);
             if (!summaryResponse.ok) throw await apiError(summaryResponse, "Unable to load dashboard analytics.");
-            if (!listResponse.ok) throw await apiError(listResponse, "Unable to load grievances.");
+            if (listResponse && !listResponse.ok) throw await apiError(listResponse, "Unable to load grievances.");
 
             const [summaryData, listData]: [unknown, unknown] = await Promise.all([
                 summaryResponse.json(),
-                listResponse.json(),
+                listResponse ? listResponse.json() : { total: 0, grievances: [] },
             ]);
             if (!isAnalytics(summaryData) || !isGrievanceList(listData)) {
                 throw new Error("The API returned an unexpected dashboard response.");
@@ -209,7 +237,7 @@ export default function AdminDashboardPage() {
         } finally {
             if (!signal?.aborted) setIsLoading(false);
         }
-    }, [categoryFilter, statusFilter, authenticated]);
+    }, [categoryFilter, statusFilter, canManage]);
 
     useEffect(() => {
         const controller = new AbortController();
@@ -266,14 +294,12 @@ export default function AdminDashboardPage() {
         { label: "Resolved", value: analytics?.status_summary.resolved ?? 0, icon: CheckCircle2, color: "bg-green-50 text-green-700" },
     ];
 
-    if (!authenticated) return <main className="flex min-h-screen items-center justify-center bg-[#F7F9FC] p-6 text-[#123B66]"><p role="status">{sessionError || "Checking your admin session…"}</p></main>;
-
     return (
         <main className="min-h-screen bg-[#F7F9FC] text-slate-800">
             <div className="bg-[#0B2D50] text-white">
                 <div className="mx-auto flex max-w-[1500px] flex-col justify-between gap-1 px-5 py-2 text-xs sm:flex-row sm:items-center">
                     <p>GrievanceAI Administrative Workspace</p>
-                    <p>Educational prototype • Administrator access</p>
+                    <p>Educational prototype • {profile.role}</p>
                 </div>
             </div>
 
@@ -292,7 +318,9 @@ export default function AdminDashboardPage() {
                     <div>
                         <p className="text-sm font-bold tracking-widest text-[#C7670E]">ADMINISTRATION</p>
                         <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-[#123B66] sm:text-4xl">Grievance Dashboard</h1>
-                        <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600">Monitor submitted grievances, review operational trends, and update recorded workflow statuses.</p>
+                        <p className="mt-3 max-w-2xl text-sm leading-6 text-slate-600">{profile.role === "Analyst" ? "Read-only analytics across all departments." :
+                            profile.role === "Department Officer" ? "Review cases and update statuses in your department." :
+                            "Review all grievances, update statuses and inspect staff activity."}</p>
                     </div>
                     {section === "overview" && <button type="button" onClick={() => void loadDashboard()} disabled={isLoading} className="inline-flex items-center justify-center gap-2 self-start rounded-lg border border-[#123B66] bg-white px-4 py-2.5 text-sm font-semibold text-[#123B66] hover:bg-blue-50 disabled:opacity-50">
                         <RefreshCw size={17} className={isLoading ? "animate-spin" : ""} aria-hidden="true" />Refresh data
@@ -301,19 +329,19 @@ export default function AdminDashboardPage() {
 
                 <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="note">
                     <ShieldAlert size={20} className="mt-0.5 shrink-0" aria-hidden="true" />
-                    <p><strong>Administrator workspace:</strong> Signed-in access is required. This educational prototype uses fictional data.</p>
+                    <p><strong>{profile.role}</strong> &middot; {profile.role === "Department Officer" ? profile.department : "All departments"} &middot; Fictional data only</p>
                 </div>
 
                 {error && <div role="alert" className="flex items-start justify-between gap-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800"><span className="flex items-start gap-3"><AlertCircle size={20} className="mt-0.5 shrink-0" aria-hidden="true" />{error}</span><button type="button" onClick={() => void loadDashboard()} className="shrink-0 font-semibold underline">Retry</button></div>}
                 {updateMessage && <div role="status" className="flex items-center gap-3 rounded-xl border border-green-200 bg-green-50 p-4 text-sm font-medium text-green-800"><CheckCircle2 size={19} aria-hidden="true" />{updateMessage}</div>}
 
-                <nav aria-label="Dashboard sections" className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-2">
+                {canAudit && <nav aria-label="Dashboard sections" className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-2">
                     {([ ["overview", "Overview & Grievances", BarChart3], ["activity", "Activity Logs", History] ] as const).map(([value, label, Icon]) => (
                         <button key={value} type="button" aria-pressed={section === value} onClick={() => setSection(value)} className={`inline-flex items-center gap-2 rounded-lg border-b-2 px-4 py-3 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-[#123B66] ${section === value ? "border-[#F28C28] bg-[#123B66] text-white" : "border-transparent text-[#123B66] hover:bg-slate-50"}`}><Icon size={18} aria-hidden="true" />{label}</button>
                     ))}
-                </nav>
+                </nav>}
 
-                {section === "activity" ? <ActivityLogs /> : <>
+                {canAudit && section === "activity" ? <ActivityLogs /> : <>
                 <section aria-label="Grievance overview" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
                     {cards.map(({ label, value, icon: Icon, color }) => (
                         <article key={label} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -337,7 +365,7 @@ export default function AdminDashboardPage() {
                             </ResponsiveContainer>
                         </ChartCard>
 
-                        <ChartCard title="Priority Distribution" subtitle="Current priority mix across all grievances">
+                        <ChartCard title="Priority Distribution" subtitle="Priority mix for this workspace">
                             <ResponsiveContainer width="100%" height={300}>
                                 <PieChart><Pie data={analytics.priority_distribution} dataKey="count" nameKey="priority" innerRadius={58} outerRadius={95} paddingAngle={3} label={({ name, value }) => `${name}: ${value}`}>
                                     {analytics.priority_distribution.map((item, index) => <Cell key={item.priority} fill={CHART_COLORS[index % CHART_COLORS.length]} />)}
@@ -360,7 +388,7 @@ export default function AdminDashboardPage() {
                     <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center"><BarChart3 size={34} className="mx-auto text-slate-400" aria-hidden="true" /><h2 className="mt-4 font-bold text-[#123B66]">No analytics available</h2><p className="mt-2 text-sm text-slate-500">Analytics will appear after grievances are submitted.</p></div>
                 ) : null}
 
-                <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-labelledby="management-heading">
+                {canManage && <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm" aria-labelledby="management-heading">
                     <div className="flex flex-col justify-between gap-5 border-b border-slate-200 p-5 sm:p-6 lg:flex-row lg:items-end">
                         <div><h2 id="management-heading" className="text-xl font-bold text-[#123B66]">Grievance Management</h2><p className="mt-1 text-sm text-slate-500">{isLoading ? "Loading records…" : `${grievances.length} record${grievances.length === 1 ? "" : "s"} shown`}</p></div>
                         <div className="grid gap-3 sm:grid-cols-2">
@@ -383,7 +411,7 @@ export default function AdminDashboardPage() {
                             </table>
                         </div>
                     )}
-                </section>
+                </section>}
                 </>}
             </div>
 
@@ -408,8 +436,10 @@ type ActivityLog = {
 type ActivityList = { total: number; page: number; limit: number; activity_logs: ActivityLog[] };
 
 const ACTION_LABELS: Record<string, string> = {
-    ADMIN_LOGIN: "Admin Login",
-    ADMIN_LOGOUT: "Admin Logout",
+    STAFF_PROVISIONED: "Staff account created",
+    STAFF_PASSWORD_RESET: "Staff password reset",
+    ADMIN_LOGIN: "Staff login",
+    ADMIN_LOGOUT: "Staff logout",
     ADMIN_LOGIN_FAILED: "Failed Login",
     STATUS_UPDATE: "Status Update",
 };

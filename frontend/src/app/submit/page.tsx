@@ -29,7 +29,7 @@ type Prediction = {
 type GrievanceResult = {
   message: string;
   grievance_id: string;
-  complaint: string;
+  tracking_secret: string;
   predicted_category: string;
   suggested_department: string;
   priority: string;
@@ -43,7 +43,7 @@ function isGrievanceResult(value: unknown): value is GrievanceResult {
   if (typeof value !== "object" || value === null) return false;
   const data = value as Record<string, unknown>;
   const stringFields = [
-    "message", "grievance_id", "complaint", "predicted_category",
+    "message", "grievance_id", "tracking_secret", "predicted_category",
     "suggested_department", "priority", "status", "created_at",
   ];
   return (
@@ -82,6 +82,8 @@ export default function SubmitGrievancePage() {
   const [complaint, setComplaint] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState("");
+  const [revealed, setRevealed] = useState(false);
+  const [copyMessage, setCopyMessage] = useState("");
   const [result, setResult] = useState<GrievanceResult | null>(null);
 
   const trimmedLength = complaint.trim().length;
@@ -90,7 +92,7 @@ export default function SubmitGrievancePage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (isSubmitting) return;
+    if (isSubmitting || result) return;
     setError("");
     setResult(null);
 
@@ -108,7 +110,7 @@ export default function SubmitGrievancePage() {
 
     try {
       const response = await fetch(API_URL, {
-        method: "POST",
+        method: "POST", cache: "no-store", credentials: "omit",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ complaint: complaint.trim() }),
       });
@@ -129,7 +131,11 @@ export default function SubmitGrievancePage() {
         );
       }
 
+      setComplaint("");
+      setRevealed(false);
+      setCopyMessage("");
       setResult(data);
+      window.requestAnimationFrame(() => document.getElementById("receipt")?.focus());
     } catch (submissionError) {
       setError(
         submissionError instanceof TypeError
@@ -230,7 +236,7 @@ export default function SubmitGrievancePage() {
               maxLength={MAX_LENGTH}
               rows={10}
               required
-              disabled={isSubmitting}
+              disabled={isSubmitting || !!result}
               aria-describedby="complaint-help complaint-count"
               aria-invalid={Boolean(error)}
               placeholder="Example: I am unable to receive an OTP while trying to use the authentication service..."
@@ -277,7 +283,7 @@ export default function SubmitGrievancePage() {
               </p>
               <button
                 type="submit"
-                disabled={!isValid || isSubmitting}
+                disabled={!isValid || isSubmitting || !!result}
                 className="inline-flex min-w-48 items-center justify-center gap-2 rounded-lg bg-[#123B66] px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-blue-900/15 transition hover:bg-[#0B2D50] focus:outline-none focus:ring-4 focus:ring-blue-200 disabled:cursor-not-allowed disabled:bg-slate-400 disabled:shadow-none"
               >
                 {isSubmitting ? (
@@ -313,7 +319,7 @@ export default function SubmitGrievancePage() {
               </li>
               <li className="flex gap-3">
                 <span className="font-bold text-orange-300">03</span>
-                You receive a grievance ID for tracking.
+                Save your grievance ID and private tracking secret.
               </li>
             </ol>
           </div>
@@ -334,7 +340,7 @@ export default function SubmitGrievancePage() {
 
       {result && (
         <section
-          aria-live="polite"
+          id="receipt" tabIndex={-1}
           className="mx-auto max-w-7xl px-5 pb-14"
         >
           <div className="overflow-hidden rounded-2xl border border-green-200 bg-white shadow-lg shadow-green-900/5">
@@ -346,7 +352,7 @@ export default function SubmitGrievancePage() {
                     Grievance submitted successfully
                   </h2>
                   <p className="mt-1 text-sm text-green-800">
-                    Save this grievance ID to track your submission.
+                    Keep your ID and tracking secret together in a private place.
                   </p>
                 </div>
               </div>
@@ -357,6 +363,32 @@ export default function SubmitGrievancePage() {
                 <p className="mt-1 font-mono text-lg font-bold text-[#123B66]">
                   {result.grievance_id}
                 </p>
+              </div>
+            </div>
+
+            <div className="space-y-3 border-t border-green-200 px-6 py-6 sm:px-8">
+              <label htmlFor="receipt-secret" className="font-bold text-[#123B66]">Private tracking secret</label>
+              <p className="text-sm text-slate-600">Save this now. You cannot retrieve it after leaving this page. Anyone with both details can check your status.</p>
+              <div className="flex flex-wrap gap-2">
+                <input id="receipt-secret" className="min-w-0 grow rounded-lg border border-slate-300 bg-slate-50 p-3 font-mono text-sm"
+                  readOnly type={revealed ? "text" : "password"} autoComplete="off" value={result.tracking_secret}
+                  onFocus={(event) => event.target.select()} />
+                <button type="button" className="rounded-lg border border-slate-300 px-4 py-2 font-semibold text-[#123B66]"
+                  onClick={() => setRevealed(!revealed)}>{revealed ? "Hide" : "Show"}</button>
+                <button type="button" className="rounded-lg bg-[#123B66] px-4 py-2 font-semibold text-white"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(result.tracking_secret);
+                      setCopyMessage("Secret copied. Keep it private and clear your clipboard after saving.");
+                    } catch {
+                      setCopyMessage("Use Show to select and copy your secret manually.");
+                    }
+                  }}>Copy secret</button>
+              </div>
+              <p role="status" className="text-sm text-slate-600">{copyMessage}</p>
+              <div className="flex flex-wrap gap-5 text-sm font-semibold text-[#123B66] underline">
+                <Link href="/track">Track a grievance</Link>
+                <button type="button" onClick={() => { setResult(null); window.scrollTo(0, 0); }}>Clear receipt and start again</button>
               </div>
             </div>
 

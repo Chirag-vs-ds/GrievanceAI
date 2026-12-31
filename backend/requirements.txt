@@ -11,3 +11,5 @@ pymysql
 python-dotenv
 argon2-cffi
 PyJWT>=2.10,<3
+# FastAPI TestClient regression suite
+httpx

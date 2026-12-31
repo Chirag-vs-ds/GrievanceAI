@@ -1,6 +1,9 @@
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from sqlalchemy.exc import SQLAlchemyError
 from .routes.prediction import router as prediction_router
 from .routes.analytics import router as analytics_router
 from .routes.admin_auth import router as admin_auth_router
@@ -9,7 +12,7 @@ from .routes.activity import router as activity_router
 app = FastAPI(
     title="GrievanceAI API",
     description="AI-powered citizen grievance classification and routing system",
-    version="1.0.0"
+    version="2.0.0"
 )
 
 # Allow the local Next.js app to call the API from a browser.
@@ -20,6 +23,25 @@ app.add_middleware(
     allow_headers=["Content-Type"],
     allow_credentials=True,
 )
+
+
+@app.middleware("http")
+async def protect_responses(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, exc: RequestValidationError):
+    # Default validation errors can echo credentials or malformed request bodies.
+    return JSONResponse({"detail": "Invalid request. Check the required fields."}, status_code=422)
+
+
+@app.exception_handler(SQLAlchemyError)
+async def unavailable(request: Request, exc: SQLAlchemyError):
+    return JSONResponse({"detail": "Service temporarily unavailable."}, status_code=503)
 
 
 @app.get("/")

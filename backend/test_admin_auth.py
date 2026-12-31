@@ -14,27 +14,40 @@ from sqlalchemy.pool import StaticPool
 
 from backend.app.main import app
 from backend.app.database.connection import Base, get_db
-from backend.app.database.models import ActivityLog
+from backend.app.database.models import ActivityLog, Role, User
+from backend.app.services.rate_limit import login_limit, submission_limit, tracking_limit
+from backend.mysql_test_support import DisposableMySQL
 from backend.app.services import admin_auth as auth
 from backend.app.services.activity_service import log_auth_activity
 from fastapi import HTTPException
 
 
-class AdminAuthTests(unittest.TestCase):
+class StaffTestCase(DisposableMySQL, unittest.TestCase):
     def setUp(self):
         self.password = secrets.token_urlsafe(24)
         self.secret = secrets.token_urlsafe(48)
         self.env = patch.dict(os.environ, {
-            "ADMIN_USERNAME": "test-admin", "ADMIN_PASSWORD_HASH": auth.hasher.hash(self.password),
             "ADMIN_JWT_SECRET": self.secret, "ADMIN_COOKIE_SECURE": "false",
             "ADMIN_ALLOWED_ORIGINS": "http://localhost:3000",
         })
         self.env.start()
         auth.settings.cache_clear()
-        auth.attempts.clear()
-        self.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
-        Base.metadata.create_all(self.engine)
+        for limiter in (login_limit, submission_limit, tracking_limit):
+            limiter.events.clear()
+        if os.getenv("RUN_MYSQL_MIGRATIONS") == "1":
+            self.create_database()
+            self.migrate("upgrade", "head")
+        else:
+            self.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+            Base.metadata.create_all(self.engine)
         self.factory = sessionmaker(bind=self.engine)
+        self.password_hash = auth.hasher.hash(self.password)
+        with self.factory() as db:
+            admin = Role(name=auth.SUPER_ADMIN)
+            db.add(admin)
+            db.flush()
+            db.add(User(username="test-admin", password_hash=self.password_hash, role_id=admin.id, is_active=True))
+            db.commit()
 
         def test_db():
             with self.factory() as db:
@@ -50,25 +63,29 @@ class AdminAuthTests(unittest.TestCase):
         self.env.stop()
         auth.settings.cache_clear()
 
-    def login(self):
-        response = self.client.post("/api/admin/login", json={"username": "test-admin", "password": self.password})
+    def login(self, username="test-admin"):
+        response = self.client.post("/api/admin/login", json={"username": username, "password": self.password})
         self.assertEqual(response.status_code, 200)
         self.assertIn("HttpOnly", response.headers["set-cookie"])
         self.assertIn("SameSite=lax", response.headers["set-cookie"])
         self.assertNotIn("token", response.json())
         return self.client.cookies.get(auth.COOKIE)
 
+
+class AdminAuthTests(StaffTestCase):
     def test_full_workflow(self):
         for url in ["/api/admin/analytics/summary", "/api/grievances/", "/api/admin/me", "/api/admin/activity-logs"]:
             self.assertEqual(self.client.get(url).status_code, 401)
         self.assertEqual(self.client.patch("/api/grievances/fictional/status", json={"status": "Resolved"}).status_code, 401)
         bad = self.client.post("/api/admin/login", json={"username": "test-admin", "password": "incorrect"})
         self.assertEqual(bad.status_code, 401)
-        # Actual prediction, persistence and tracking against isolated SQLite.
+        # Actual prediction, persistence and tracking against the isolated fixture.
         submitted = self.client.post("/api/grievances/predict", json={"complaint": "Fictional test: my authentication OTP is not arriving."})
-        self.assertEqual(submitted.status_code, 200, submitted.text)
+        self.assertEqual(submitted.status_code, 200)
         gid = submitted.json()["grievance_id"]
-        self.assertEqual(self.client.get(f"/api/grievances/{gid}").status_code, 200)
+        self.assertEqual(self.client.get(f"/api/grievances/{gid}").status_code, 401)
+        receipt = {"grievance_id": gid, "tracking_secret": submitted.json()["tracking_secret"]}
+        self.assertEqual(self.client.post("/api/grievances/track", json=receipt).status_code, 200)
         token = self.login()
         self.assertEqual(self.client.get("/api/admin/me").status_code, 200)
         self.assertEqual(self.client.get("/api/admin/analytics/summary").status_code, 200)
@@ -138,7 +155,7 @@ class AdminAuthTests(unittest.TestCase):
                 self.assertIsNone(row.previous_status)
                 self.assertIsNone(row.new_status)
                 stored = str({column.name: getattr(row, column.name) for column in ActivityLog.__table__.columns})
-                for sensitive in [self.password, "incorrect", token, self.secret, auth.settings()["hash"]]:
+                for sensitive in [self.password, "incorrect", token, self.secret, self.password_hash]:
                     self.assertNotIn(sensitive, stored)
             self.assertEqual(db.query(auth.AdminSession).count(), 0)
 
@@ -155,7 +172,7 @@ class AdminAuthTests(unittest.TestCase):
         for name in [None, "", 123, "x" * 101]:
             response = self.client.post("/api/admin/login", json={"username": name, "password": "incorrect"})
             self.assertEqual(response.status_code, 422)
-        auth.attempts[:] = [time.monotonic()] * 10
+        login_limit.events.extend([(time.monotonic(), "testclient")] * 10)
         self.assertEqual(self.client.post("/api/admin/login", json={"username": "test-admin", "password": "incorrect"}).status_code, 429)
         with self.factory() as db:
             self.assertEqual(db.query(ActivityLog).count(), 0)
@@ -209,7 +226,7 @@ class AdminAuthTests(unittest.TestCase):
             auth.settings.cache_clear()
             response = self.client.post("/api/admin/login", json={"username": "test-admin", "password": self.password})
             self.assertIn("Secure", response.headers["set-cookie"])
-        auth.attempts[:] = [time.monotonic()] * 10
+        login_limit.events.extend([(time.monotonic(), "testclient")] * 10)
         self.assertEqual(self.client.post("/api/admin/login", json={"username": "test-admin", "password": self.password}).status_code, 429)
 
 

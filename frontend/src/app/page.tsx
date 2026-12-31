@@ -11,8 +11,6 @@ import {
   Clock3,
   CheckCircle2,
   LockKeyhole,
-  Phone,
-  Mail,
 } from "lucide-react";
 
 const services = [
@@ -51,7 +49,7 @@ const steps = [
   {
     number: "04",
     title: "Track Progress",
-    description: "Use your grievance ID to check the latest recorded status.",
+    description: "Use your grievance ID and private tracking secret to check the latest status.",
   },
 ];
 

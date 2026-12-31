@@ -1,83 +1,30 @@
-# Single-admin setup
+# Staff authentication setup
 
-From the project root, using the virtual environment:
+Use a trusted local terminal. The [Day 3 security report](../docs/DAY_03_SECURITY.md) covers roles, tests, tracking, rollout and limitations. The [Day 2 migration guide](../docs/DAY_02_MYSQL.md) describes the required revision 0002.
+
+## Before setup
+
+- Select the intended, already migrated MySQL target with the root .env settings. Verify the database separately before provisioning. The CLI writes user, role and audit records and never runs migrations. Use a disposable test target first. Changes to the existing application database require explicit approval and verified recovery.
+- Use an operator-only backend/.env or injected environment variables. ADMIN_JWT_SECRET must contain a strong randomly generated signing key of at least 43 characters. The local CLI generates a key when missing and leaves existing keys intact. Restrict access to both .env files and never commit them.
+- ADMIN_ALLOWED_ORIGINS takes exact comma-separated frontend origins. Local defaults allow http://localhost:3000 and http://127.0.0.1:3000. ADMIN_COOKIE_SECURE defaults to true. Set it to false only for a local HTTP demo. Use HTTPS and Secure cookies for deployment. Restart workers after changing signing or origin settings.
+- V1 ADMIN_USERNAME and ADMIN_PASSWORD_HASH no longer authorize requests. Provision a V2 account before access. There is no automatic administrator fallback.
+
+## Create an account
+
+Run from the repository root after installing backend/requirements.txt.
 
 ```powershell
-.\venv\Scripts\python.exe -m pip install -r backend/requirements.txt
 .\venv\Scripts\python.exe -m backend.provision_admin
 ```
 
-Enter the username and a unique password of at least 15 characters at the prompts.
-Password prompts are hidden. The script writes only an Argon2id hash and a generated
-JWT secret into `backend/.env`. Existing values are preserved; existing admin
-credentials cause provisioning to stop. The existing root `.env` still supplies
-MySQL settings. Both files are ignored by Git; restrict their filesystem access to
-the application operator. Never copy their contents into logs or source control.
+Enter a unique fictional username, one exact role and a new unique password of 15-1024 characters twice at hidden prompts. The CLI creates missing roles as needed and refuses to overwrite an account. The supported names are **Super Admin**, **Department Officer** and **Analyst**. For officers enter the exact department label from backend/app/services/ml_service.py. Check spelling and case because only exact matches grant access.
 
-Provisioning creates only the new `admin_sessions` table using the existing
-SQLAlchemy engine. It does not alter `grievances`. This table stores hashed session
-identifiers and expiration times, enabling logout revocation across restarts/workers.
-Expired rows are removed on subsequent logins.
+Open /admin/login via Next.js. Login and staff mutations require a trusted Origin header. The frontend proxies /api to FastAPI. The 30-minute HttpOnly cookie is the only client-side staff session credential. Use one backend worker until a shared limiter is available.
 
-Restart FastAPI and Next.js after setup, then open
-`http://localhost:3000/admin/login`. Admin requests use the Next.js `/api` rewrite
-to avoid cross-site cookies between `localhost` and `127.0.0.1`.
-Cookies are host-only, HttpOnly, SameSite=Lax, scoped to `/api`, and expire in
-30 minutes. No JWT is returned in JSON or stored in browser storage.
-
-`ADMIN_COOKIE_SECURE=false` is provisioned solely for local HTTP development.
-For deployment set it to `true`, use HTTPS, configure `ADMIN_ALLOWED_ORIGINS`
-as an exact comma-separated list of trusted frontend origins, and update CORS
-and the Next.js rewrite destination for the deployed network. Missing or invalid
-auth configuration fails closed. Login and authenticated mutations require a
-trusted Origin header as CSRF protection. CLI clients must supply that header.
-
-Login throttling allows ten attempts per minute per process. Run one worker for
-this prototype; production needs a shared rate limiter/reverse-proxy controls,
-HTTPS, operational monitoring and a deployment security review.
-
-## Reset a forgotten admin password
-
-Stop all FastAPI workers with Ctrl+C. From the project root in a trusted
-PowerShell terminal, run
+## Reset one account
 
 ```powershell
 .\venv\Scripts\python.exe -m backend.reset_admin
 ```
 
-Press Enter to keep the displayed username or enter a new one (3–100 ASCII
-letters, digits, underscores, dots or hyphens). Type a unique password of
-15–1024 characters twice. Both password prompts are hidden. Never pass secrets
-on the command line. The utility refuses shell or root `.env` overrides for
-the three credentials because those take precedence over `backend/.env`.
-
-The reset replaces the username, Argon2id hash and JWT signing secret together
-without editing database rows. Restrict access to the backend directory, since
-the replacement file inherits directory permissions on Windows. After success,
-restart FastAPI so previous tokens are rejected by every worker.
-
-```powershell
-.\venv\Scripts\python.exe -m uvicorn backend.app.main:app --reload
-Start-Process 'http://localhost:3000/admin/login'
-```
-
-Run the browser command in a second PowerShell window with Next.js running.
-Sign in with the retained or new username and the new password.
-
-## Verification
-
-Run isolated backend checks (no MySQL writes):
-
-```powershell
-.\venv\Scripts\python.exe -m unittest backend.test_admin_auth -v
-```
-
-Tests use randomly generated credentials, an in-memory SQLite database and actual
-API routes/ML inference. They verify public citizen workflows, protected routes,
-login, revocation, expiration/signature/issuer/audience checks, CSRF and throttling.
-
-After provisioning, verify in a browser: open `/admin` while signed out (it should
-redirect), reject an incorrect password, sign in successfully, load analytics,
-update a fictional grievance status, and log out. Reopening `/admin` must require
-login again. Check expiry after 30 minutes. Browser validation remains necessary;
-passing the backend tests and frontend build alone is not a full security sign-off.
+Enter the existing username and new password twice. This replaces the account's Argon2id hash, invalidating its old session bindings. Other users and the shared signing key remain unchanged. To invalidate every staff cookie, separately rotate the signing key in protected configuration and restart all workers.
